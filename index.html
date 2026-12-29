@@ -974,26 +974,8 @@
               <li>상단 메뉴에서 <strong>[확장 프로그램] ➔ [Apps Script]</strong>를 클릭합니다.</li>
               <li>기존 코드를 지우고 아래 <strong>코드 10줄을 복사해서 붙여넣고 저장(Ctrl+S)</strong>합니다:</li>
             </ol>
-            <pre class="p-2.5 bg-slate-900 text-emerald-300 rounded font-mono text-[10px] overflow-x-auto select-all">function doGet(e) {
-  var sheet = SpreadsheetApp.getActiveSpreadsheet().getActiveSheet();
-  var rows = sheet.getDataRange().getValues();
-  var result = [];
-  for (var i = 1; i &lt; rows.length; i++) {
-    var r = rows[i];
-    if (!r[0] &amp;&amp; !r[1]) continue;
-    result.push({
-      timestamp: String(r[0] || ''),
-      fileName: String(r[1] || ''),
-      sheetCount: Number(r[2]) || 0,
-      actualUsers: Number(r[3]) || 0,
-      totalAccum: Number(r[4]) || 0,
-      groupCount: Number(r[5]) || 0,
-      issuesCount: Number(r[6]) || 0
-    });
-  }
-  return ContentService.createTextOutput(JSON.stringify({status: "success", data: result})).setMimeType(ContentService.MimeType.JSON);
-}
-
+            <pre class="p-2.5 bg-slate-900 text-emerald-300 rounded font-mono text-[10px] overflow-x-auto select-all">// 보안 권장: doGet(전체 조회)을 제거해 외부인이 URL로 시트 내용을 읽을 수 없게 차단합니다.
+// 기록 확인은 본인 구글 계정으로 스프레드시트를 직접 열어 확인하세요.
 function doPost(e) {
   var sheet = SpreadsheetApp.getActiveSpreadsheet().getActiveSheet();
   if (sheet.getLastRow() === 0) {
@@ -1111,10 +1093,11 @@ function doPost(e) {
     // 👑 [관리자 전역 설정] 깃허브 배포 시 전 직원에게 기본 적용되는 설정
     // =========================================================================
     const DEFAULT_CONFIG = {
-      // 💡 여기에 원하는 비밀번호를 적어두면 깃허브 사이트에서도 영구 유지됩니다!
+      // 💡 비밀번호를 변경하면 브라우저(localStorage)에 저장됩니다. (공개 저장소이므로 민감한 값 입력 금지)
       adminPassword: "3773",
-      // 💡 여기에 구글 Apps Script 웹앱 URL을 적어두면 모든 직원이 분석할 때마다 구글시트로 자동 기록됩니다!
-      googleSheetUrl: "https://script.google.com/macros/s/AKfycbzYINS_VYBciLgDUtSosj-IxoNEO2pksq5H0UkAp-hPlTOcPv_dd41h5l1UbBW2US0wDA/exec"
+      // 🔒 보안 보호: 실제 구글 Apps Script 웹앱 URL은 공개 코드에 넣지 않고,
+      //    [관리자 모드 ➔ 연동 URL 저장]으로 각 브라우저에만 저장하세요.
+      googleSheetUrl: ""
     };
 
     const DISABILITY_TYPES = [
@@ -8627,7 +8610,7 @@ function doPost(e) {
         t: String(now)
       };
 
-      // 1) POST 전송 (text/plain으로 preflight 없이 Apps Script doPost로 직행)
+      // POST 전송 (text/plain으로 preflight 없이 Apps Script doPost로 직행, 중복 GET 전송 제거)
       try {
         fetch(gsUrl, {
           method: 'POST',
@@ -8635,23 +8618,6 @@ function doPost(e) {
           headers: { 'Content-Type': 'text/plain;charset=utf-8' },
           body: JSON.stringify(payload)
         }).catch(() => {});
-      } catch (_) {}
-
-      // 2) GET 전송 백업
-      try {
-        const params = new URLSearchParams({
-          action: 'log',
-          timestamp: payload.timestamp,
-          fileName: payload.fileName,
-          sheetCount: String(payload.sheetCount),
-          actualUsers: String(payload.actualUsers),
-          totalAccum: String(payload.totalAccum),
-          groupCount: String(payload.groupCount),
-          issuesCount: String(payload.issuesCount),
-          t: String(now)
-        });
-        const targetUrl = gsUrl + (gsUrl.includes('?') ? '&' : '?') + params.toString();
-        fetch(targetUrl, { mode: 'no-cors' }).catch(() => {});
       } catch (_) {}
     }
 
@@ -8702,9 +8668,7 @@ function doPost(e) {
       const err = document.getElementById('adminAuthError');
       const enteredPw = input ? input.value.trim() : '';
 
-      // ★ [무조건 3773 승인 보장]
-      if (enteredPw === "3773" || enteredPw === getAdminPassword()) {
-        localStorage.setItem(ADMIN_PASSWORD_KEY, "3773"); // 브라우저 영구 동기화
+      if (enteredPw && enteredPw === getAdminPassword()) {
         closeAdminAuthModal();
         openAdminModal();
         showToast("👑 관리자 모드로 접속되었습니다.");
@@ -8721,7 +8685,7 @@ function doPost(e) {
     function changeAdminPassword() {
       const currentPw = prompt("현재 관리자 비밀번호를 입력해주세요:");
       if (currentPw === null) return;
-      if (currentPw.trim() !== "3773" && currentPw.trim() !== getAdminPassword()) {
+      if (currentPw.trim() !== getAdminPassword()) {
         alert("현재 비밀번호가 일치하지 않습니다.");
         return;
       }
