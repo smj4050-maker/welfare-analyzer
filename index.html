@@ -5634,12 +5634,13 @@ function doPost(e) {
         return;
       }
 
-      // ★ [엑셀 네이티브 서식 100% 재현] 실제 데이터 행(B5:AH)에서 감지된 원본 글꼴/크기/정렬 + 엑셀 표준 가는 테두리 + 중복 노란색!
+      // ★ [엑셀 네이티브 서식 100% 재현] 실제 데이터 행(B5:AH)에서 감지된 원본 글꼴/크기/정렬 + 엑셀 점선 테두리 고정 + 중복 노란색!
       // 주의: Excel HTML 파서는 'A','B',sans-serif 같은 다중 폰트 목록을 제대로 못 읽으므로 단일 폰트명만 사용!
       const tplFontName = ((excelYellowStyles && excelYellowStyles.fontName) || "맑은 고딕").replace(/['"]/g, "").trim();
       const tplFontSize = (excelYellowStyles && excelYellowStyles.fontSizePt) ? excelYellowStyles.fontSizePt : 9;
-      const tplBorderCss = (excelYellowStyles && excelYellowStyles.borderCss) || ".5pt dotted windowtext";
-      const tplBorderLabel = (excelYellowStyles && excelYellowStyles.borderLabel) || "점선 테두리";
+      // ★ 실선 오감지 방지: Excel 검증 완료된 표준 점선(.5pt dotted windowtext -> xlDot)으로 고정!
+      const tplBorderCss = ".5pt dotted windowtext";
+      const tplBorderLabel = "점선 고정";
       const regAlign = (excelYellowStyles && excelYellowStyles.regNoAlign) || "center";
       const nameAlign = (excelYellowStyles && excelYellowStyles.nameAlign) || "center";
       const noteAlign = (excelYellowStyles && excelYellowStyles.noteAlign) || "center";
