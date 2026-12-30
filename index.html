@@ -1209,12 +1209,14 @@ function doPost(e) {
         const parser = new DOMParser();
         const stylesDoc = parser.parseFromString(stylesText, "application/xml");
 
-        // 0. 엑셀 전체 글꼴 목록 파싱 (실제 데이터 행 B5:AH에서 가장 많이 쓰이는 글꼴/크기/정렬을 자동 추출!)
+        // 0. 엑셀 전체 글꼴 목록 파싱 (실제 데이터 행 B5:AH에서 가장 많이 쓰이는 글꼴/크기/정렬/테두리를 자동 추출!)
         result.fontName = "맑은 고딕";
         result.fontSizePt = 9;
         result.regNoAlign = "center";
         result.nameAlign = "center";
         result.noteAlign = "center";
+        result.borderCss = ".5pt dotted windowtext";
+        result.borderLabel = "점선 테두리";
         const fontList = [];
         const fontsEl = stylesDoc.getElementsByTagName("fonts")[0];
         if (fontsEl) {
@@ -1300,7 +1302,37 @@ function doPost(e) {
           isYellowFill.push(y);
         });
 
-        // 2. cellXfs 분석 (xf 인덱스 s -> boolean + 글꼴/정렬 매핑)
+        // 1-2. borders 분석 (원본 시트의 점선/실선/파선 테두리 종류 자동 감지)
+        const mapExcelBorderToCss = (st) => {
+          if (!st || st === "none") return "";
+          if (st === "hair" || st === "dotted") return ".5pt dotted windowtext";
+          if (st === "dashed" || st === "dashDot" || st === "dashDotDot" || st === "slantDashDot") return ".5pt dashed windowtext";
+          if (st === "thin") return ".5pt solid windowtext";
+          if (st === "medium" || st === "mediumDashed" || st === "mediumDashDot" || st === "mediumDashDotDot") return "1.0pt solid windowtext";
+          if (st === "thick") return "1.5pt solid windowtext";
+          if (st === "double") return "1.5pt double windowtext";
+          return ".5pt dotted windowtext";
+        };
+        const borderCssList = [];
+        const bordersEl = stylesDoc.getElementsByTagName("borders")[0];
+        if (bordersEl) {
+          Array.from(bordersEl.getElementsByTagName("border")).forEach(bd => {
+            const sides = ["top", "right", "bottom", "left"];
+            const counts = {};
+            sides.forEach(side => {
+              const sEl = bd.getElementsByTagName(side)[0];
+              const st = sEl ? (sEl.getAttribute("style") || "") : "";
+              const css = mapExcelBorderToCss(st);
+              if (css) counts[css] = (counts[css] || 0) + 1;
+            });
+            let pick = "";
+            let maxC = 0;
+            Object.keys(counts).forEach(k => { if (counts[k] > maxC) { maxC = counts[k]; pick = k; } });
+            borderCssList.push(pick);
+          });
+        }
+
+        // 2. cellXfs 분석 (xf 인덱스 s -> boolean + 글꼴/정렬/테두리 매핑)
         let cellXfsEl = stylesDoc.getElementsByTagName("cellXfs")[0];
         const xfEls = cellXfsEl ? Array.from(cellXfsEl.getElementsByTagName("xf")) : Array.from(stylesDoc.getElementsByTagName("xf"));
         const yellowStyleSet = new Set();
@@ -1312,8 +1344,10 @@ function doPost(e) {
           }
           const alEl = xf.getElementsByTagName("alignment")[0];
           const hAlign = alEl ? (alEl.getAttribute("horizontal") || "") : "";
+          const borderId = parseInt(xf.getAttribute("borderId") || "0", 10);
           xfMetaList.push({
             fontId: parseInt(xf.getAttribute("fontId") || "0", 10),
+            borderCss: borderCssList[borderId] || "",
             hAlign: (hAlign === "left" || hAlign === "right" || hAlign === "center") ? hAlign : ""
           });
         });
@@ -1369,6 +1403,7 @@ function doPost(e) {
         const progressCb = (typeof onProgress === 'function') ? onProgress : null;
 
         const dataFontFreq = new Map();
+        const dataBorderFreq = new Map();
         const colAlignFreq = { B: new Map(), C: new Map(), AH: new Map() };
         const dataSampleCellRegex = /<c\b[^>]*?\br="([A-Z]{1,2})(\d+)"[^>]*?\bs="(\d+)"/g;
         let sampledSheets = 0;
@@ -1420,6 +1455,9 @@ function doPost(e) {
               if (!meta) continue;
               const fId = meta.fontId;
               dataFontFreq.set(fId, (dataFontFreq.get(fId) || 0) + 1);
+              if (meta.borderCss) {
+                dataBorderFreq.set(meta.borderCss, (dataBorderFreq.get(meta.borderCss) || 0) + 1);
+              }
               if (meta.hAlign && colAlignFreq[colLet]) {
                 colAlignFreq[colLet].set(meta.hAlign, (colAlignFreq[colLet].get(meta.hAlign) || 0) + 1);
               }
@@ -1474,6 +1512,18 @@ function doPost(e) {
         if (colAlignFreq.B.size > 0) result.regNoAlign = pickTopAlign(colAlignFreq.B);
         if (colAlignFreq.C.size > 0) result.nameAlign = pickTopAlign(colAlignFreq.C);
         if (colAlignFreq.AH.size > 0) result.noteAlign = pickTopAlign(colAlignFreq.AH);
+
+        let bestBorderCss = "", bestBorderCount = 0;
+        dataBorderFreq.forEach((cnt, bCss) => {
+          if (cnt > bestBorderCount) { bestBorderCount = cnt; bestBorderCss = bCss; }
+        });
+        if (bestBorderCss) {
+          result.borderCss = bestBorderCss;
+          result.borderLabel = bestBorderCss.includes("dotted") ? "점선 테두리"
+            : bestBorderCss.includes("dashed") ? "파선 테두리"
+            : bestBorderCss.includes("double") ? "이중 테두리"
+            : "실선 테두리";
+        }
 
         if (slimmedAnySheet) {
           if (progressCb) {
@@ -5588,11 +5638,13 @@ function doPost(e) {
       // 주의: Excel HTML 파서는 'A','B',sans-serif 같은 다중 폰트 목록을 제대로 못 읽으므로 단일 폰트명만 사용!
       const tplFontName = ((excelYellowStyles && excelYellowStyles.fontName) || "맑은 고딕").replace(/['"]/g, "").trim();
       const tplFontSize = (excelYellowStyles && excelYellowStyles.fontSizePt) ? excelYellowStyles.fontSizePt : 9;
+      const tplBorderCss = (excelYellowStyles && excelYellowStyles.borderCss) || ".5pt dotted windowtext";
+      const tplBorderLabel = (excelYellowStyles && excelYellowStyles.borderLabel) || "점선 테두리";
       const regAlign = (excelYellowStyles && excelYellowStyles.regNoAlign) || "center";
       const nameAlign = (excelYellowStyles && excelYellowStyles.nameAlign) || "center";
       const noteAlign = (excelYellowStyles && excelYellowStyles.noteAlign) || "center";
       const cssFontVal = tplFontName.includes(" ") ? `'${tplFontName}'` : tplFontName;
-      const baseTdStyle = `font-family:${cssFontVal};font-size:${tplFontSize}pt;font-weight:400;color:#000000;border:.5pt solid windowtext;vertical-align:middle;white-space:nowrap;`;
+      const baseTdStyle = `font-family:${cssFontVal};font-size:${tplFontSize}pt;font-weight:400;color:#000000;border:${tplBorderCss};vertical-align:middle;white-space:nowrap;`;
 
       const tsvRows = [];
       const htmlRows = [];
@@ -5643,8 +5695,9 @@ function doPost(e) {
         const tdHtml = row.map((val, cIdx) => {
           const safeVal = escapeHtml(val);
           if (cIdx === 0) {
-            // 접수번호: 앞자리 0 유지 & 날짜 자동 변환 방지 (텍스트 서식)
-            return `<td style="${baseTdStyle}text-align:${regAlign};mso-number-format:'\\@';">${safeVal}</td>`;
+            // 접수번호: 앞자리 0 유지 & 날짜 자동 변환 방지 (텍스트 서식) + 긴 사업명은 자동 줄바꿈
+            const regWrapCss = String(val || "").length >= 10 ? "white-space:normal;" : "";
+            return `<td style="${baseTdStyle}${regWrapCss}text-align:${regAlign};mso-number-format:'\\@';">${safeVal}</td>`;
           }
           if (cIdx === 1) {
             return `<td style="${baseTdStyle}text-align:${nameAlign};">${safeVal}</td>`;
@@ -5664,10 +5717,10 @@ function doPost(e) {
 
       const tsv = tsvRows.join("\n") + "\n";
       const styledTableInner = `<table cellspacing="0" cellpadding="0" style="border-collapse:collapse;table-layout:fixed;font-family:${cssFontVal};font-size:${tplFontSize}pt;"><tbody>${htmlRows.join("")}</tbody></table>`;
-      const htmlTable = `<html xmlns:x="urn:schemas-microsoft-com:office:excel"><head><meta http-equiv="Content-Type" content="text/html; charset=utf-8"><style>td{font-family:${cssFontVal};font-size:${tplFontSize}pt;color:#000000;border:.5pt solid windowtext;vertical-align:middle;}</style></head><body>${styledTableInner}</body></html>`;
+      const htmlTable = `<html xmlns:x="urn:schemas-microsoft-com:office:excel"><head><meta http-equiv="Content-Type" content="text/html; charset=utf-8"><style>td{font-family:${cssFontVal};font-size:${tplFontSize}pt;color:#000000;border:${tplBorderCss};vertical-align:middle;}</style></head><body>${styledTableInner}</body></html>`;
       const successMsg = dupYellowCount > 0
-        ? `📋 복사 완료! (원본 서식: ${tplFontName} ${tplFontSize}pt · 테두리 · '중복' 노란색 ${dupYellowCount}건)`
-        : `📋 복사 완료! (원본 서식: ${tplFontName} ${tplFontSize}pt · 테두리) 엑셀 B열에 Ctrl+V 하세요.`;
+        ? `📋 복사 완료! (원본 서식: ${tplFontName} ${tplFontSize}pt · ${tplBorderLabel} · '중복' 노란색 ${dupYellowCount}건)`
+        : `📋 복사 완료! (원본 서식: ${tplFontName} ${tplFontSize}pt · ${tplBorderLabel}) 엑셀 B열에 Ctrl+V 하세요.`;
 
       const fallbackRichCopy = () => {
         try {
