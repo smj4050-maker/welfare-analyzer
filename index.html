@@ -4288,13 +4288,17 @@ function doPost(e) {
           disabilityCells += `<td contenteditable="true" ${pDis.dirtyAttr} data-field="${field}" data-original-val="${escapeHtml(origVal)}" class="num-col hover:bg-amber-100/60 focus:bg-amber-100 focus:outline-none ${pDis.cls}" title="${escapeHtml(dTitle)}">${pDis.content}</td>`;
         }
 
-        // 8. 비고란 셀
+        // 8. 비고란 셀 (신규, 중복 / 신규, 중복, 추정 등 복수 항목은 2줄 자동 줄바꿈!)
         const origNote = (user.originalValues && user.originalValues.note) || "";
         const noteEdit = getEditInfo('note');
         let noteCls = "text-slate-600";
-        let noteContent = escapeHtml(user.note || "");
+        const rawNoteStr = String(user.note || "");
+        const isMultiNote = rawNoteStr.includes(",") || rawNoteStr.includes("\n");
+        let noteContent = isMultiNote
+          ? escapeHtml(formatNoteForMultiline(rawNoteStr)).replace(/\n/g, '<br>')
+          : escapeHtml(rawNoteStr);
         let notePlaceholder = "";
-        let noteTitle = user.note || "";
+        let noteTitle = rawNoteStr;
         if (noteEdit) {
           noteCls = "cell-edited-highlight";
           noteTitle = `✏️ 직접 수정됨: 원래 값 '${noteEdit.oldVal || "(빈칸)"}' ➔ '${noteEdit.newVal || "(빈칸)"}'`;
@@ -4309,6 +4313,7 @@ function doPost(e) {
           noteCls = "bg-yellow-200 text-amber-950 font-bold";
         }
         const pNote = applyPending('note', noteContent, noteCls);
+        const noteWrapStyle = isMultiNote ? ' style="white-space:normal;line-height:1.15;"' : '';
 
         rowsHtml[i - startIdx] = `<tr class="${trClass}" data-user-key="${safeUserKey}"${hasPending ? ' data-dirty="true"' : ''}>
           <td class="row-number-cell group relative font-mono font-bold text-slate-700 text-center select-none cursor-pointer" title="클릭하면 행 선택, ➕를 누르면 이 행 바로 아래에 새 행 삽입">
@@ -4335,7 +4340,7 @@ function doPost(e) {
           <td contenteditable="true" ${othActualInfo.dirtyAttr} data-field="othActual" data-placeholder="${othActualInfo.placeholder}" data-original-val="${escapeHtml(user.originalValues.othActual)}" class="num-col hover:bg-amber-100/60 focus:bg-amber-100 focus:outline-none ${othActualInfo.cls}" title="${escapeHtml(othActualInfo.title)}">${othActualInfo.content}</td>
           <td contenteditable="true" ${othAccumInfo.dirtyAttr} data-field="othAccum" data-placeholder="${othAccumInfo.placeholder}" data-original-val="${escapeHtml(user.originalValues.othAccum)}" class="num-col hover:bg-amber-100/60 focus:bg-amber-100 focus:outline-none ${othAccumInfo.cls}" title="${escapeHtml(othAccumInfo.title)}">${othAccumInfo.content}</td>
           ${disabilityCells}
-          <td contenteditable="true" ${pNote.dirtyAttr} data-field="note" data-placeholder="${notePlaceholder}" data-original-val="${escapeHtml(origNote)}" class="text-left pl-2 truncate max-w-[100px] hover:bg-amber-100/60 focus:bg-amber-100 focus:outline-none ${pNote.cls}" title="${escapeHtml(noteTitle)}">${pNote.content}</td>
+          <td contenteditable="true" ${pNote.dirtyAttr} data-field="note" data-placeholder="${notePlaceholder}" data-original-val="${escapeHtml(origNote)}" class="text-left pl-2 max-w-[110px] hover:bg-amber-100/60 focus:bg-amber-100 focus:outline-none ${pNote.cls}"${noteWrapStyle} title="${escapeHtml(noteTitle)}">${pNote.content}</td>
           <td class="status-col-cell py-0.5 px-0.5 whitespace-nowrap text-center w-11 min-w-[42px]"><div class="flex items-center justify-center">${statusBadge}</div></td>
         </tr>`;
       }
@@ -5621,6 +5626,16 @@ function doPost(e) {
       });
     }
 
+    function formatNoteForMultiline(noteStr) {
+      const s = String(noteStr || "").trim();
+      if (!s) return "";
+      if (s.includes("\n")) return s.replace(/\r?\n/g, "\n");
+      const parts = s.split(",").map(p => p.trim()).filter(Boolean);
+      if (parts.length === 2) return `${parts[0]},\n${parts[1]}`;
+      if (parts.length >= 3) return `${parts.slice(0, -1).join(", ")},\n${parts[parts.length - 1]}`;
+      return s;
+    }
+
     // =========================================================================
     // ★ [접수번호부터 비고란까지 복사] (엑셀 B열 클릭 후 Ctrl+V 누르면 끝!)
     // =========================================================================
@@ -5638,9 +5653,9 @@ function doPost(e) {
       // 주의: Excel HTML 파서는 'A','B',sans-serif 같은 다중 폰트 목록을 제대로 못 읽으므로 단일 폰트명만 사용!
       const tplFontName = ((excelYellowStyles && excelYellowStyles.fontName) || "맑은 고딕").replace(/['"]/g, "").trim();
       const tplFontSize = (excelYellowStyles && excelYellowStyles.fontSizePt) ? excelYellowStyles.fontSizePt : 9;
-      // ★ 실선 오감지 방지: Excel 검증 완료된 표준 점선(.5pt dotted windowtext -> xlDot)으로 고정!
-      const tplBorderCss = ".5pt dotted windowtext";
-      const tplBorderLabel = "점선 고정";
+      // ★ 실선/굵은 점선 방지: Excel '셀 서식 → 테두리'의 가장 가는 점선(없음 바로 아래 = xlHairline: LineStyle=1, Weight=1)으로 고정!
+      const tplBorderCss = ".5pt hairline windowtext";
+      const tplBorderLabel = "가는 점선 고정";
       const regAlign = (excelYellowStyles && excelYellowStyles.regNoAlign) || "center";
       const nameAlign = (excelYellowStyles && excelYellowStyles.nameAlign) || "center";
       const noteAlign = (excelYellowStyles && excelYellowStyles.noteAlign) || "center";
@@ -5690,7 +5705,9 @@ function doPost(e) {
           noteStr
         ];
 
-        tsvRows.push(row.join("\t"));
+        const noteFormatted = formatNoteForMultiline(noteStr);
+        const tsvNote = noteFormatted.includes("\n") ? `"${noteFormatted.replace(/"/g, '""')}"` : noteFormatted;
+        tsvRows.push([...row.slice(0, -1), tsvNote].join("\t"));
 
         const noteIdx = row.length - 1;
         const tdHtml = row.map((val, cIdx) => {
@@ -5704,10 +5721,11 @@ function doPost(e) {
             return `<td style="${baseTdStyle}text-align:${nameAlign};">${safeVal}</td>`;
           }
           if (cIdx === noteIdx) {
-            const noteHtml = safeVal.replace(/\r?\n/g, '<br style="mso-data-placement:same-cell;">');
+            const safeNote = escapeHtml(noteFormatted);
+            const noteHtml = safeNote.replace(/\r?\n/g, '<br style="mso-data-placement:same-cell;">');
             const yellowCss = isDupYellow ? "background:#FFFF00;mso-pattern:yellow none;" : "";
             const bgAttr = isDupYellow ? ' bgcolor="#FFFF00"' : '';
-            const wrapCss = safeVal.includes("\n") ? "white-space:normal;" : "";
+            const wrapCss = (noteFormatted.includes("\n") || noteFormatted.includes(",")) ? "white-space:normal;" : "";
             return `<td${bgAttr} style="${baseTdStyle}text-align:${noteAlign};${wrapCss}${yellowCss}">${noteHtml}</td>`;
           }
           return `<td style="${baseTdStyle}text-align:center;">${safeVal}</td>`;
