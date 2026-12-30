@@ -1209,6 +1209,23 @@ function doPost(e) {
         const parser = new DOMParser();
         const stylesDoc = parser.parseFromString(stylesText, "application/xml");
 
+        // 0. 엑셀 기본 글꼴/크기 자동 추출 (복사 시 원본 테두리·글꼴과 동일하게 맞추기 위함)
+        result.fontName = "맑은 고딕";
+        result.fontSizePt = 10;
+        const fontsEl = stylesDoc.getElementsByTagName("fonts")[0];
+        if (fontsEl) {
+          const fontEls = Array.from(fontsEl.getElementsByTagName("font"));
+          const pickFont = fontEls[0];
+          if (pickFont) {
+            const nameEl = pickFont.getElementsByTagName("name")[0];
+            const szEl = pickFont.getElementsByTagName("sz")[0];
+            const rawName = nameEl ? (nameEl.getAttribute("val") || "").replace(/['"]/g, "").trim() : "";
+            const rawSz = szEl ? parseFloat(szEl.getAttribute("val")) : NaN;
+            if (rawName) result.fontName = rawName;
+            if (!isNaN(rawSz) && rawSz >= 7 && rawSz <= 18) result.fontSizePt = rawSz;
+          }
+        }
+
         // 1. fills 분석
         const fillEls = Array.from(stylesDoc.getElementsByTagName("fill"));
         const isYellowFill = [];
@@ -5508,6 +5525,11 @@ function doPost(e) {
         return;
       }
 
+      // ★ [엑셀 서식 완벽 유지] 원본 파일 글꼴/크기(기본: 맑은 고딕 10pt) + 가는 검정 테두리 + 가운데 정렬 + 중복 노란색!
+      const tplFontName = ((excelYellowStyles && excelYellowStyles.fontName) || "맑은 고딕").replace(/['"]/g, "");
+      const tplFontSize = (excelYellowStyles && excelYellowStyles.fontSizePt) ? excelYellowStyles.fontSizePt : 10;
+      const baseTdStyle = `font-family:'${tplFontName}','Malgun Gothic',sans-serif;font-size:${tplFontSize}pt;color:#000000;border:0.5pt solid #000000;text-align:center;vertical-align:middle;white-space:nowrap;`;
+
       const tsvRows = [];
       const htmlRows = [];
       let dupYellowCount = 0;
@@ -5558,23 +5580,24 @@ function doPost(e) {
           const safeVal = escapeHtml(val);
           if (cIdx === 0) {
             // 접수번호: 엑셀이 날짜/숫자로 자동 변환하지 않도록 텍스트 서식 유지
-            return `<td style="mso-number-format:'\\@';">${safeVal}</td>`;
+            return `<td style="${baseTdStyle}mso-number-format:'\\@';">${safeVal}</td>`;
           }
           if (cIdx === noteIdx && isDupYellow) {
-            // 비고란에 '중복' 포함 시 엑셀 붙여넣기에서도 노란색 배경 유지!
-            return `<td bgcolor="#FFFF00" style="background-color:#FFFF00;">${safeVal}</td>`;
+            // 비고란에 '중복' 포함 시 엑셀 붙여넣기에서도 노란색 배경 + 테두리 + 글꼴 유지!
+            return `<td bgcolor="#FFFF00" style="${baseTdStyle}background-color:#FFFF00;">${safeVal}</td>`;
           }
-          return `<td>${safeVal}</td>`;
+          return `<td style="${baseTdStyle}">${safeVal}</td>`;
         }).join("");
 
         htmlRows.push(`<tr>${tdHtml}</tr>`);
       });
 
       const tsv = tsvRows.join("\n") + "\n";
-      const htmlTable = `<html><head><meta charset="utf-8"></head><body><table><tbody>${htmlRows.join("")}</tbody></table></body></html>`;
+      const styledTableInner = `<table border="1" cellspacing="0" cellpadding="0" style="border-collapse:collapse;font-family:'${tplFontName}','Malgun Gothic',sans-serif;font-size:${tplFontSize}pt;"><tbody>${htmlRows.join("")}</tbody></table>`;
+      const htmlTable = `<html><head><meta charset="utf-8"></head><body>${styledTableInner}</body></html>`;
       const successMsg = dupYellowCount > 0
-        ? `📋 복사 완료! ('중복' 노란색 ${dupYellowCount}건 포함) 엑셀 B열에 Ctrl+V 하세요.`
-        : "📋 접수번호~비고 복사 완료! 엑셀 총괄 시트의 B열(접수번호)에 바로 Ctrl+V 하세요.";
+        ? `📋 복사 완료! (테두리·${tplFontName} ${tplFontSize}pt·'중복' 노란색 ${dupYellowCount}건 포함)`
+        : `📋 복사 완료! (테두리·${tplFontName} ${tplFontSize}pt 포함) 엑셀 B열에 Ctrl+V 하세요.`;
 
       const fallbackRichCopy = () => {
         try {
@@ -5583,7 +5606,7 @@ function doPost(e) {
           tempDiv.style.position = 'fixed';
           tempDiv.style.left = '-9999px';
           tempDiv.style.top = '0';
-          tempDiv.innerHTML = `<table><tbody>${htmlRows.join("")}</tbody></table>`;
+          tempDiv.innerHTML = styledTableInner;
           document.body.appendChild(tempDiv);
 
           const range = document.createRange();
