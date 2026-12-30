@@ -5508,7 +5508,10 @@ function doPost(e) {
         return;
       }
 
-      let tsv = "";
+      const tsvRows = [];
+      const htmlRows = [];
+      let dupYellowCount = 0;
+
       aggregatedUsers.forEach(u => {
         let maleCell = u.maleCell > 0 ? String(u.maleCell) : "";
         let femaleCell = u.femaleCell > 0 ? String(u.femaleCell) : "";
@@ -5524,10 +5527,13 @@ function doPost(e) {
         let othAccum = u.othAccum > 0 ? String(u.othAccum) : "";
 
         const disVals = DISABILITY_TYPES.map(d => (u.disabilityCounts[d] > 0 ? String(u.disabilityCounts[d]) : ""));
+        const noteStr = u.note || "";
+        const isDupYellow = noteStr.includes("중복");
+        if (isDupYellow) dupYellowCount++;
 
         const row = [
-          u.regNo,
-          u.name,
+          u.regNo || "",
+          u.name || "",
           maleCell,
           femaleCell,
           (u.age !== null && u.age !== undefined && u.age >= 0) ? String(u.age) : "",
@@ -5542,18 +5548,82 @@ function doPost(e) {
           othActual,
           othAccum,
           ...disVals,
-          u.note || ""
+          noteStr
         ];
 
-        tsv += row.join("\t") + "\n";
+        tsvRows.push(row.join("\t"));
+
+        const noteIdx = row.length - 1;
+        const tdHtml = row.map((val, cIdx) => {
+          const safeVal = escapeHtml(val);
+          if (cIdx === 0) {
+            // 접수번호: 엑셀이 날짜/숫자로 자동 변환하지 않도록 텍스트 서식 유지
+            return `<td style="mso-number-format:'\\@';">${safeVal}</td>`;
+          }
+          if (cIdx === noteIdx && isDupYellow) {
+            // 비고란에 '중복' 포함 시 엑셀 붙여넣기에서도 노란색 배경 유지!
+            return `<td bgcolor="#FFFF00" style="background-color:#FFFF00;">${safeVal}</td>`;
+          }
+          return `<td>${safeVal}</td>`;
+        }).join("");
+
+        htmlRows.push(`<tr>${tdHtml}</tr>`);
       });
 
-      navigator.clipboard.writeText(tsv).then(() => {
-        showToast("📋 접수번호~비고 복사 완료! 엑셀 총괄 시트의 B열(접수번호)에 바로 Ctrl+V 하세요.");
-      }).catch(err => {
-        console.error(err);
-        showToast("⚠️ 클립보드 복사 권한을 확인해주세요.");
-      });
+      const tsv = tsvRows.join("\n") + "\n";
+      const htmlTable = `<html><head><meta charset="utf-8"></head><body><table><tbody>${htmlRows.join("")}</tbody></table></body></html>`;
+      const successMsg = dupYellowCount > 0
+        ? `📋 복사 완료! ('중복' 노란색 ${dupYellowCount}건 포함) 엑셀 B열에 Ctrl+V 하세요.`
+        : "📋 접수번호~비고 복사 완료! 엑셀 총괄 시트의 B열(접수번호)에 바로 Ctrl+V 하세요.";
+
+      const fallbackRichCopy = () => {
+        try {
+          const tempDiv = document.createElement('div');
+          tempDiv.contentEditable = 'true';
+          tempDiv.style.position = 'fixed';
+          tempDiv.style.left = '-9999px';
+          tempDiv.style.top = '0';
+          tempDiv.innerHTML = `<table><tbody>${htmlRows.join("")}</tbody></table>`;
+          document.body.appendChild(tempDiv);
+
+          const range = document.createRange();
+          range.selectNodeContents(tempDiv);
+          const sel = window.getSelection();
+          sel.removeAllRanges();
+          sel.addRange(range);
+          const ok = document.execCommand('copy');
+          sel.removeAllRanges();
+          document.body.removeChild(tempDiv);
+
+          if (ok) {
+            showToast(successMsg);
+            return;
+          }
+        } catch (fallbackErr) {
+          console.warn("HTML 리치 복사 fallback 실패:", fallbackErr);
+        }
+        navigator.clipboard.writeText(tsv).then(() => {
+          showToast("📋 복사 완료! (브라우저 제한으로 노란색 서식은 제외되었습니다)");
+        }).catch(err => {
+          console.error(err);
+          showToast("⚠️ 클립보드 복사 권한을 확인해주세요.");
+        });
+      };
+
+      if (navigator.clipboard && window.ClipboardItem && navigator.clipboard.write) {
+        const item = new ClipboardItem({
+          'text/html': new Blob([htmlTable], { type: 'text/html' }),
+          'text/plain': new Blob([tsv], { type: 'text/plain' })
+        });
+        navigator.clipboard.write([item]).then(() => {
+          showToast(successMsg);
+        }).catch(err => {
+          console.warn("ClipboardItem 복사 실패, fallback 시도:", err);
+          fallbackRichCopy();
+        });
+      } else {
+        fallbackRichCopy();
+      }
     }
 
     // =========================================================================
